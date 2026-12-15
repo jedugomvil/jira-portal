@@ -16,4 +16,8 @@ export class SearchIssuesDto {
   @IsNumber()
   @IsOptional()
   startAt?: number;
+
+  @IsString()
+  @IsOptional()
+  nextPageToken?: string;
 }

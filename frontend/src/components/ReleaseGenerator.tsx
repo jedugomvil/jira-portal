@@ -10,8 +10,9 @@ import {
   Users,
   Tag,
   ClipboardList,
+  ExternalLink,
 } from 'lucide-react';
-import { apiService } from '../services/api';
+import { apiService, getStoredCredentials } from '../services/api';
 import {
   ReleasePreview,
   ReleaseSummaryRow,
@@ -20,6 +21,8 @@ import {
 } from '../types/jira';
 
 export const ReleaseGenerator: React.FC = () => {
+  const jiraBaseUrl = (getStoredCredentials().jiraHost || 'https://galeno.atlassian.net').trim().replace(/\/+$/, '');
+  const [exportFormat, setExportFormat] = useState<'docx' | 'pdf'>('docx');
   const [releaseKey, setReleaseKey] = useState('');
   const [version, setVersion] = useState('');
   const [releaseDate, setReleaseDate] = useState('');
@@ -130,10 +133,11 @@ export const ReleaseGenerator: React.FC = () => {
     };
   }, [preview, selectedKeys]);
 
-  const handleExportDocx = async () => {
+  const handleExport = async (format: 'docx' | 'pdf') => {
     if (!preview) return;
     setError(null);
     setIsExporting(true);
+    setExportFormat(format);
     try {
       const { blob, filename } = await apiService.exportReleaseDocx({
         releaseKey: preview.releaseKey,
@@ -141,7 +145,7 @@ export const ReleaseGenerator: React.FC = () => {
         releaseDate: releaseDate.trim() || preview.fecha_liberacion,
         extraJql: extraJql.trim() || undefined,
         includedIssueKeys: Array.from(selectedKeys),
-      });
+      }, format);
 
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -152,7 +156,7 @@ export const ReleaseGenerator: React.FC = () => {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || 'Error al exportar el documento .docx.';
+      const msg = err.response?.data?.message || err.message || `Error al exportar el documento .${format}.`;
       setError(msg);
     } finally {
       setIsExporting(false);
@@ -196,16 +200,28 @@ export const ReleaseGenerator: React.FC = () => {
             </p>
           </div>
           {preview && (
-            <button
-              type="button"
-              onClick={handleExportDocx}
-              disabled={isExporting}
-              className="btn btn-primary"
-              style={{ minWidth: '210px' }}
-            >
-              {isExporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-              <span>{isExporting ? 'Generando Word...' : 'Descargar Release (.docx)'}</span>
-            </button>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => handleExport('docx')}
+                disabled={isExporting}
+                className="btn btn-primary"
+                style={{ minWidth: '210px' }}
+              >
+                {isExporting && exportFormat === 'docx' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                <span>{isExporting && exportFormat === 'docx' ? 'Generando Word...' : 'Descargar Release (.docx)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport('pdf')}
+                disabled={isExporting}
+                className="btn btn-primary"
+                style={{ minWidth: '210px' }}
+              >
+                {isExporting && exportFormat === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                <span>{isExporting && exportFormat === 'pdf' ? 'Generando PDF...' : 'Descargar Release (.pdf)'}</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -296,7 +312,7 @@ export const ReleaseGenerator: React.FC = () => {
           {/* Section 1: General Info */}
           <div className="glass-panel" style={{ padding: '22px' }}>
             <h3 style={{ fontSize: '1.05rem', marginBottom: '14px', color: 'var(--accent-cyan)' }}>
-              1- Información General de la Release
+              Información General de la Release
             </h3>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
               <div style={{ padding: '12px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-glass)', border: '1px solid var(--border-color)' }}>
@@ -351,6 +367,7 @@ export const ReleaseGenerator: React.FC = () => {
                       <th style={thStyle}>Estado</th>
                       <th style={thStyle}>Prioridad</th>
                       <th style={thStyle}>Resumen</th>
+                      <th style={{ ...thStyle, width: '90px' }}>Jira</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -370,6 +387,20 @@ export const ReleaseGenerator: React.FC = () => {
                           <td style={tdStyle}><span className="badge badge-todo">{issue.status}</span></td>
                           <td style={tdStyle}>{issue.priority}</td>
                           <td style={tdStyle}>{issue.summary}</td>
+                          <td style={tdStyle}>
+                            <a
+                              href={`${jiraBaseUrl}/browse/${issue.key}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="btn btn-secondary"
+                              title={`Abrir ${issue.key} en Jira`}
+                              style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none', whiteSpace: 'nowrap' }}
+                            >
+                              <ExternalLink size={12} />
+                              Abrir
+                            </a>
+                          </td>
                         </tr>
                       );
                     })}
@@ -382,7 +413,7 @@ export const ReleaseGenerator: React.FC = () => {
           {/* Section 2: Executive Summary */}
           <div className="glass-panel" style={{ padding: '22px' }}>
             <h3 style={{ fontSize: '1.05rem', marginBottom: '8px', color: 'var(--accent-cyan)' }}>
-              2- Resumen Ejecutivo
+              Resumen Ejecutivo
             </h3>
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
               El release contiene un total <strong style={{ color: 'var(--text-primary)' }}>{computed.total_issues}</strong> incidencias, distribuidas de la siguiente forma:
@@ -413,7 +444,7 @@ export const ReleaseGenerator: React.FC = () => {
           <div className="glass-panel" style={{ padding: '22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <h3 style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-cyan)' }}>
               <Tag size={18} />
-              3 y 4- Registro de Cambios e Issues por Tipo
+              Registro de Cambios e Issues por Tipo
             </h3>
             {computed.typeGroups.map((group) => (
               <div key={group.issueType} style={{ overflowX: 'auto' }}>
@@ -446,7 +477,7 @@ export const ReleaseGenerator: React.FC = () => {
           <div className="glass-panel" style={{ padding: '22px' }}>
             <h3 style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', color: 'var(--accent-cyan)' }}>
               <Users size={18} />
-              5- Participantes ({computed.participants.length})
+              Participantes ({computed.participants.length})
             </h3>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>

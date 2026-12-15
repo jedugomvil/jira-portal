@@ -1,6 +1,8 @@
 import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
+import { execFile } from 'child_process';
 import PizZip = require('pizzip');
 import Docxtemplater = require('docxtemplater');
 import { JiraService } from './jira.service';
@@ -306,6 +308,51 @@ export class ReleaseService {
     };
   }
 
+  async generateReleasePdf(
+    dto: ReleaseRequestDto,
+    reqHeaders?: any,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const { buffer, filename } = await this.generateReleaseDocx(dto, reqHeaders);
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-pdf-'));
+    const docxPath = path.join(workDir, 'release.docx');
+    try {
+      fs.writeFileSync(docxPath, buffer);
+      await new Promise<void>((resolve, reject) => {
+        execFile(
+          'soffice',
+          [
+            '--headless',
+            '--norestore',
+            `-env:UserInstallation=file://${path.join(workDir, 'profile')}`,
+            '--convert-to',
+            'pdf',
+            '--outdir',
+            workDir,
+            docxPath,
+          ],
+          { timeout: 60000 },
+          (err) => (err ? reject(err) : resolve()),
+        );
+      });
+      const pdfPath = path.join(workDir, 'release.pdf');
+      if (!fs.existsSync(pdfPath)) {
+        throw new Error('LibreOffice no generó el PDF.');
+      }
+      return { buffer: fs.readFileSync(pdfPath), filename: filename.replace(/\.docx$/i, '.pdf') };
+    } catch (error: any) {
+      this.logger.error(`Failed to convert release to PDF: ${error.message}`);
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+          message: `No se pudo generar el PDF (requiere LibreOffice instalado en el servidor): ${error.message}`,
+        },
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+
   async generateReleaseDocx(
     dto: ReleaseRequestDto,
     reqHeaders?: any,
@@ -315,6 +362,30 @@ export class ReleaseService {
     const content = fs.readFileSync(tplPath, 'binary');
 
     const zip = new PizZip(content);
+
+    // La clave del ticket pasa a ser un hipervínculo (campo HYPERLINK) hacia Jira.
+    const docPath = 'word/document.xml';
+    const docXml = zip.file(docPath)?.asText() || '';
+    if (docXml.includes('{#issues}{key}</w:t></w:r>')) {
+      zip.file(docPath, docXml.replace('{#issues}{key}</w:t></w:r>', '{#issues}</w:t></w:r><w:r><w:t>{@keyXml}</w:t></w:r>'));
+    }
+    const jiraHost = this.jiraService.getHost(reqHeaders);
+    const escapeXml = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const buildKeyXml = (key: string) => {
+      const url = escapeXml(`${jiraHost}/browse/${key}`);
+      const fonts = '<w:rFonts w:ascii="Ubuntu" w:cs="Ubuntu" w:eastAsia="Ubuntu" w:hAnsi="Ubuntu"/>';
+      return (
+        '<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' +
+        `<w:r><w:rPr>${fonts}</w:rPr><w:fldChar w:fldCharType="begin"/></w:r>` +
+        `<w:r><w:rPr>${fonts}</w:rPr><w:instrText xml:space="preserve"> HYPERLINK "${url}" </w:instrText></w:r>` +
+        `<w:r><w:rPr>${fonts}</w:rPr><w:fldChar w:fldCharType="separate"/></w:r>` +
+        `<w:r><w:rPr>${fonts}<w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr><w:t>${escapeXml(key)}</w:t></w:r>` +
+        `<w:r><w:rPr>${fonts}</w:rPr><w:fldChar w:fldCharType="end"/></w:r>` +
+        '</w:p>'
+      );
+    };
+
     const doc = new Docxtemplater(zip, {
       paragraphLoop: true,
       linebreaks: true,
@@ -333,7 +404,10 @@ export class ReleaseService {
         preview.summaryRows.length > 0
           ? preview.summaryRows
           : [{ issueType: 'Sin incidencias', count: 0, status: '-' }],
-      typeGroups: preview.typeGroups,
+      typeGroups: preview.typeGroups.map((g) => ({
+        ...g,
+        issues: g.issues.map((i) => ({ ...i, keyXml: buildKeyXml(i.key) })),
+      })),
       participants:
         preview.participants.length > 0
           ? preview.participants

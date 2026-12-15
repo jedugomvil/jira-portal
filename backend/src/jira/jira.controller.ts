@@ -55,7 +55,18 @@ export class JiraController {
     @Body() dto: ReleaseRequestDto,
     @Headers() headers: Record<string, any>,
     @Res() res: Response,
+    @Query('format') format?: string,
   ) {
+    if (format === 'pdf') {
+      const pdf = await this.releaseService.generateReleasePdf(dto, headers);
+      res.set({
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="${pdf.filename}"`,
+        'Content-Length': pdf.buffer.length,
+      });
+      res.send(pdf.buffer);
+      return;
+    }
     const { buffer, filename } = await this.releaseService.generateReleaseDocx(dto, headers);
     res.set({
       'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -71,9 +82,11 @@ export class JiraController {
     @Query('projectKey') projectKey: string,
     @Query('maxResults') maxResults: number,
     @Query('startAt') startAt: number,
+    @Query('nextPageToken') nextPageToken: string,
     @Headers() headers: Record<string, any>,
   ) {
     const dto: SearchIssuesDto = {
+      nextPageToken,
       jql,
       projectKey,
       maxResults: maxResults ? Number(maxResults) : 50,

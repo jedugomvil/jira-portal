@@ -57,6 +57,10 @@ export class JiraService {
     };
   }
 
+  getHost(reqHeaders?: Record<string, any>): string {
+    return this.resolveConfig(undefined, reqHeaders).host;
+  }
+
   private isPlaceholderCredentials(cfg: JiraResolvedConfig): boolean {
     if (!cfg.token || !cfg.email) return true;
     const t = cfg.token.toLowerCase();
@@ -249,6 +253,22 @@ export class JiraService {
           'labels',
         ],
       };
+
+      if (cfg.type === JiraType.CLOUD) {
+        // /rest/api/3/search fue eliminado (CHANGE-2046): se usa search/jql con paginación por token.
+        const body: Record<string, any> = {
+          jql: params.jql,
+          fields: params.fields,
+          maxResults: params.maxResults,
+        };
+        if (dto.nextPageToken) {
+          body.nextPageToken = dto.nextPageToken;
+        }
+        const response = await firstValueFrom(
+          this.httpService.post('/rest/api/3/search/jql', body, axiosConfig),
+        );
+        return response.data;
+      }
 
       const response = await firstValueFrom(
         this.httpService.get(`/rest/api/${apiVer}/search`, {

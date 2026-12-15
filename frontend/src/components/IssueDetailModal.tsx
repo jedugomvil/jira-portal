@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, User, Calendar, Tag, AlertCircle, ExternalLink, Clock, CheckCircle2 } from 'lucide-react';
 import { JiraIssue } from '../types/jira';
+import { getStoredCredentials } from '../services/api';
 
 interface IssueDetailModalProps {
   issue: JiraIssue | null;
@@ -9,6 +10,9 @@ interface IssueDetailModalProps {
 
 export const IssueDetailModal: React.FC<IssueDetailModalProps> = ({ issue, onClose }) => {
   if (!issue) return null;
+
+  const jiraHost = (getStoredCredentials().jiraHost || 'https://galeno.atlassian.net').trim().replace(/\/+$/, '');
+  const jiraUrl = `${jiraHost}/browse/${issue.key}`;
 
   const formatDate = (isoStr?: string) => {
     if (!isoStr) return 'N/A';
@@ -53,9 +57,24 @@ export const IssueDetailModal: React.FC<IssueDetailModalProps> = ({ issue, onClo
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-              <span style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--accent-indigo)' }}>
+              <a
+                href={jiraUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Abrir en Jira"
+                style={{
+                  fontSize: '0.9rem',
+                  fontWeight: 800,
+                  color: 'var(--accent-indigo)',
+                  textDecoration: 'underline',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
                 {issue.key}
-              </span>
+                <ExternalLink size={13} />
+              </a>
               <span className="badge badge-in-progress">
                 {issue.fields.status?.name || 'En Progreso'}
               </span>

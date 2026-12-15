@@ -87,14 +87,18 @@ export const apiService = {
     return response.data;
   },
 
-  async exportReleaseDocx(payload: ReleaseRequestPayload): Promise<{ blob: Blob; filename: string }> {
+  async exportReleaseDocx(
+    payload: ReleaseRequestPayload,
+    format: 'docx' | 'pdf' = 'docx',
+  ): Promise<{ blob: Blob; filename: string }> {
     const response = await apiClient.post('/release/export', payload, {
+      params: format === 'pdf' ? { format: 'pdf' } : undefined,
       responseType: 'blob',
-      timeout: 30000,
+      timeout: format === 'pdf' ? 90000 : 30000,
     });
     const disposition = response.headers['content-disposition'] || '';
     const match = disposition.match(/filename="?([^"]+)"?/i);
-    const filename = match ? match[1] : `Release-${payload.releaseKey}.docx`;
+    const filename = match ? match[1] : `Release-${payload.releaseKey}.${format}`;
     return { blob: response.data, filename };
   },
 };

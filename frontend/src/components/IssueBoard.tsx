@@ -40,7 +40,7 @@ export const IssueBoard: React.FC<IssueBoardProps> = ({
     if (statusFilter === 'todo') matchesStatus = statusName.includes('hacer') || statusName.includes('to do');
     if (statusFilter === 'in_progress') matchesStatus = statusName.includes('progres');
     if (statusFilter === 'review') matchesStatus = statusName.includes('revis');
-    if (statusFilter === 'done') matchesStatus = statusName.includes('finaliz') || statusName.includes('done') || statusName.includes('resuelto');
+    if (statusFilter === 'done') matchesStatus = statusName.includes('finaliz') || statusName.includes('done') || statusName.includes('resuel');
 
     return matchesSearch && matchesStatus;
   });
@@ -61,7 +61,7 @@ export const IssueBoard: React.FC<IssueBoardProps> = ({
   // Grouping for Kanban columns
   const todoIssues = filteredIssues.filter((i) => {
     const s = i.fields.status?.name?.toLowerCase() || '';
-    return !s.includes('progres') && !s.includes('revis') && !s.includes('finaliz') && !s.includes('done');
+    return !s.includes('progres') && !s.includes('revis') && !s.includes('finaliz') && !s.includes('done') && !s.includes('resuel');
   });
 
   const inProgressIssues = filteredIssues.filter((i) => {
