@@ -321,7 +321,7 @@ export class ReleaseService {
     const preview = await this.buildReleasePreview(dto, reqHeaders);
     const tplPath = this.resolveTemplatePath();
     const jiraHost = this.jiraService.getHost(reqHeaders);
-    const { coverHtml, contentHtml, headerTemplate, footerTemplate } = buildReleasePdfDocument(
+    const { portadaBgBytes, contentHtml, headerTemplate, footerTemplate } = buildReleasePdfDocument(
       preview,
       jiraHost,
       tplPath,
@@ -335,14 +335,6 @@ export class ReleaseService {
       });
       const page = await browser.newPage();
 
-      await page.setContent(coverHtml, { waitUntil: 'load' });
-      const coverBytes = await page.pdf({
-        format: 'A4',
-        printBackground: true,
-        displayHeaderFooter: false,
-        margin: { top: 0, right: 0, bottom: 0, left: 0 },
-      });
-
       await page.setContent(contentHtml, { waitUntil: 'load' });
       const contentBytes = await page.pdf({
         format: 'A4',
@@ -354,12 +346,23 @@ export class ReleaseService {
       });
 
       const mergedDoc = await PDFDocument.create();
-      const [coverDoc, contentDoc] = await Promise.all([
-        PDFDocument.load(coverBytes),
-        PDFDocument.load(contentBytes),
-      ]);
-      const coverPages = await mergedDoc.copyPages(coverDoc, coverDoc.getPageIndices());
-      coverPages.forEach((p) => mergedDoc.addPage(p));
+      const contentDoc = await PDFDocument.load(contentBytes);
+      const firstContentSize = contentDoc.getPageCount() > 0
+        ? contentDoc.getPage(0).getSize()
+        : { width: 595.28, height: 841.89 };
+
+      // Página 1 del .docx: portada a sangre completa sin márgenes.
+      const coverPage = mergedDoc.addPage([firstContentSize.width, firstContentSize.height]);
+      if (portadaBgBytes) {
+        const coverImg = await mergedDoc.embedPng(portadaBgBytes);
+        coverPage.drawImage(coverImg, {
+          x: 0,
+          y: 0,
+          width: firstContentSize.width,
+          height: firstContentSize.height,
+        });
+      }
+
       const contentPages = await mergedDoc.copyPages(contentDoc, contentDoc.getPageIndices());
       contentPages.forEach((p) => mergedDoc.addPage(p));
 

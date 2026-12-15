@@ -3,7 +3,7 @@ import PizZip = require('pizzip');
 import { ReleasePreview } from './release.service';
 
 interface TemplateAssets {
-  portadaBg: string;
+  portadaBgBytes: Buffer | null;
   epidataBar: string;
   galenoLogo: string;
   headerLogo: string;
@@ -11,7 +11,6 @@ interface TemplateAssets {
   ubuntuBold: string;
   ubuntuLight: string;
   ubuntuMedium: string;
-  ubuntuLightBytes: Buffer | null;
 }
 
 let cachedAssets: TemplateAssets | null = null;
@@ -25,9 +24,9 @@ function readZipBase64(zip: PizZip, entryPath: string, mime: string): string {
 export function loadTemplateAssets(templateDocxPath: string): TemplateAssets {
   if (cachedAssets) return cachedAssets;
   const zip = new PizZip(fs.readFileSync(templateDocxPath, 'binary'));
-  const ubuntuLightFile = zip.file('word/fonts/UbuntuLight-regular.ttf');
+  const portadaFile = zip.file('word/media/image6.png');
   cachedAssets = {
-    portadaBg: readZipBase64(zip, 'word/media/image6.png', 'image/png'),
+    portadaBgBytes: portadaFile ? portadaFile.asNodeBuffer() : null,
     epidataBar: readZipBase64(zip, 'word/media/image3.png', 'image/png'),
     galenoLogo: readZipBase64(zip, 'word/media/image1.png', 'image/png'),
     headerLogo: readZipBase64(zip, 'word/media/image5.png', 'image/png'),
@@ -35,7 +34,6 @@ export function loadTemplateAssets(templateDocxPath: string): TemplateAssets {
     ubuntuBold: readZipBase64(zip, 'word/fonts/Ubuntu-bold.ttf', 'font/ttf'),
     ubuntuLight: readZipBase64(zip, 'word/fonts/UbuntuLight-regular.ttf', 'font/ttf'),
     ubuntuMedium: readZipBase64(zip, 'word/fonts/UbuntuMedium-regular.ttf', 'font/ttf'),
-    ubuntuLightBytes: ubuntuLightFile ? ubuntuLightFile.asNodeBuffer() : null,
   };
   return cachedAssets;
 }
@@ -54,11 +52,10 @@ export function buildReleasePdfDocument(
   jiraHost: string,
   templateDocxPath: string,
 ): {
-  coverHtml: string;
+  portadaBgBytes: Buffer | null;
   contentHtml: string;
   headerTemplate: string;
   footerTemplate: string;
-  ubuntuLightBytes: Buffer | null;
 } {
   const assets = loadTemplateAssets(templateDocxPath);
   const cleanHost = jiraHost.replace(/\/+$/, '');
@@ -140,44 +137,6 @@ export function buildReleasePdfDocument(
     ${assets.ubuntuMedium ? `@font-face { font-family: 'Ubuntu'; src: url('${assets.ubuntuMedium}') format('truetype'); font-weight: 500; font-style: normal; }` : ''}
     ${assets.ubuntuBold ? `@font-face { font-family: 'Ubuntu'; src: url('${assets.ubuntuBold}') format('truetype'); font-weight: 700; font-style: normal; }` : ''}
   `;
-
-  // Página 1 del .docx: solo la portada gráfica azul de Epidata (Sección 1).
-  const coverHtml = `<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <style>
-    @page {
-      size: A4 portrait;
-      margin: 0;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 210mm;
-      height: 297mm;
-      overflow: hidden;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    .cover-bg {
-      display: block;
-      width: 210mm;
-      height: 297mm;
-      object-fit: cover;
-    }
-  </style>
-</head>
-<body>
-  ${assets.portadaBg ? `<img class="cover-bg" src="${assets.portadaBg}" alt="" />` : ''}
-</body>
-</html>`;
 
   // Páginas 2+ del .docx: Página 2 = Carátula interior; Página 3+ = Secciones de Release.
   const contentHtml = `<!DOCTYPE html>
@@ -432,10 +391,9 @@ export function buildReleasePdfDocument(
   const footerTemplate = `<span></span>`;
 
   return {
-    coverHtml,
+    portadaBgBytes: assets.portadaBgBytes,
     contentHtml,
     headerTemplate,
     footerTemplate,
-    ubuntuLightBytes: assets.ubuntuLightBytes,
   };
 }
