@@ -1,12 +1,13 @@
 import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
-import { execFile } from 'child_process';
+import * as puppeteer from 'puppeteer';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import PizZip = require('pizzip');
 import Docxtemplater = require('docxtemplater');
 import { JiraService } from './jira.service';
 import { ReleaseRequestDto } from './dto/release-request.dto';
+import { buildReleasePdfDocument } from './release-pdf.template';
 
 export interface ReleaseSummaryRow {
   issueType: string;
@@ -308,48 +309,101 @@ export class ReleaseService {
     };
   }
 
+  private buildReleaseFilename(releaseKey: string, version: string, ext: 'docx' | 'pdf'): string {
+    const safeVersion = version.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 40) || 'release';
+    return `Release-${releaseKey}-${safeVersion}.${ext}`;
+  }
+
   async generateReleasePdf(
     dto: ReleaseRequestDto,
     reqHeaders?: any,
   ): Promise<{ buffer: Buffer; filename: string }> {
-    const { buffer, filename } = await this.generateReleaseDocx(dto, reqHeaders);
-    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-pdf-'));
-    const docxPath = path.join(workDir, 'release.docx');
+    const preview = await this.buildReleasePreview(dto, reqHeaders);
+    const tplPath = this.resolveTemplatePath();
+    const jiraHost = this.jiraService.getHost(reqHeaders);
+    const { coverHtml, contentHtml, headerTemplate, footerTemplate } = buildReleasePdfDocument(
+      preview,
+      jiraHost,
+      tplPath,
+    );
+
+    let browser: puppeteer.Browser | undefined;
     try {
-      fs.writeFileSync(docxPath, buffer);
-      await new Promise<void>((resolve, reject) => {
-        execFile(
-          'soffice',
-          [
-            '--headless',
-            '--norestore',
-            `-env:UserInstallation=file://${path.join(workDir, 'profile')}`,
-            '--convert-to',
-            'pdf',
-            '--outdir',
-            workDir,
-            docxPath,
-          ],
-          { timeout: 60000 },
-          (err) => (err ? reject(err) : resolve()),
-        );
+      browser = await puppeteer.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox'],
       });
-      const pdfPath = path.join(workDir, 'release.pdf');
-      if (!fs.existsSync(pdfPath)) {
-        throw new Error('LibreOffice no generó el PDF.');
+      const page = await browser.newPage();
+
+      await page.setContent(coverHtml, { waitUntil: 'load' });
+      const coverBytes = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        displayHeaderFooter: false,
+        margin: { top: 0, right: 0, bottom: 0, left: 0 },
+      });
+
+      await page.setContent(contentHtml, { waitUntil: 'load' });
+      const contentBytes = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        displayHeaderFooter: true,
+        headerTemplate,
+        footerTemplate,
+        preferCSSPageSize: true,
+      });
+
+      const mergedDoc = await PDFDocument.create();
+      const [coverDoc, contentDoc] = await Promise.all([
+        PDFDocument.load(coverBytes),
+        PDFDocument.load(contentBytes),
+      ]);
+      const coverPages = await mergedDoc.copyPages(coverDoc, coverDoc.getPageIndices());
+      coverPages.forEach((p) => mergedDoc.addPage(p));
+      const contentPages = await mergedDoc.copyPages(contentDoc, contentDoc.getPageIndices());
+      contentPages.forEach((p) => mergedDoc.addPage(p));
+
+      // Estampar pie de página desde la página 2 (igual que sectPr 1 del .docx).
+      const font = await mergedDoc.embedFont(StandardFonts.Helvetica);
+      const allPages = mergedDoc.getPages();
+      const totalPages = allPages.length;
+      const footerColor = rgb(0x71 / 255, 0x71 / 255, 0x71 / 255);
+      for (let i = 1; i < totalPages; i++) {
+        const pdfPage = allPages[i];
+        const footerLines = [
+          { text: `Página ${i + 1} de ${totalPages}`, y: 48 },
+          { text: 'Oficina Comercial Administrativa Maipú 521 Piso 7 I Buenos Aires, Argentina', y: 36 },
+          { text: 'Tel: +5411. 5031.0060/61  |  info@epidataconsulting.com  |  www.epidataconsulting.com', y: 24 },
+        ];
+        for (const line of footerLines) {
+          const textWidth = font.widthOfTextAtSize(line.text, 8);
+          pdfPage.drawText(line.text, {
+            x: (pdfPage.getWidth() - textWidth) / 2,
+            y: line.y,
+            size: 8,
+            font,
+            color: footerColor,
+          });
+        }
       }
-      return { buffer: fs.readFileSync(pdfPath), filename: filename.replace(/\.docx$/i, '.pdf') };
+
+      const pdfBytes = await mergedDoc.save();
+
+      return {
+        buffer: Buffer.from(pdfBytes),
+        filename: this.buildReleaseFilename(preview.releaseKey, preview.version, 'pdf'),
+      };
     } catch (error: any) {
       this.logger.error(`Failed to convert release to PDF: ${error.message}`);
       throw new HttpException(
         {
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: `No se pudo generar el PDF (requiere LibreOffice instalado en el servidor): ${error.message}`,
+          message: `No se pudo generar el PDF con Puppeteer: ${error.message}`,
         },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     } finally {
-      fs.rmSync(workDir, { recursive: true, force: true });
+      await browser?.close().catch(() => undefined);
     }
   }
 
@@ -419,8 +473,7 @@ export class ReleaseService {
       compression: 'DEFLATE',
     });
 
-    const safeVersion = preview.version.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 40) || 'release';
-    const filename = `Release-${preview.releaseKey}-${safeVersion}.docx`;
+    const filename = this.buildReleaseFilename(preview.releaseKey, preview.version, 'docx');
 
     return { buffer, filename };
   }
